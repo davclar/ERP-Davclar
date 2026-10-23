@@ -18203,6 +18203,107 @@
             return roundUpOneDec(totalReq);
         }
 
+        // 4b. Hitung Kebutuhan Sol/Insole Berukuran (Size-Specific) per PO & Varian Warna
+        function getPOSoleSizeReq(pObj, baseBahan, soleWarna, szIdx) {
+            if (!pObj || !pObj.items) return 0;
+            const cleanBahan = (baseBahan || '').replace(/\s*[\-\(]\s*(?:Sz|Size)\s*[0-9A-Za-z]+[\)]?/i, '').trim().toUpperCase();
+            const cleanWarna = (soleWarna || '-').trim().toUpperCase();
+            let totalSzReq = 0;
+
+            const extractSizes = (it) => {
+                if (Array.isArray(it.sizes) && it.sizes.length > 0) return it.sizes;
+                return [
+                    parseInt(it.s1) || 0, parseInt(it.s2) || 0, parseInt(it.s3) || 0, parseInt(it.s4) || 0,
+                    parseInt(it.s5) || 0, parseInt(it.s6) || 0, parseInt(it.s7) || 0, parseInt(it.s8) || 0
+                ];
+            };
+
+            pObj.items.forEach(it => {
+                const art = (it.artikel || '').trim().toUpperCase();
+                const poColor = (it.warna || '').trim().toUpperCase();
+                const sArr = extractSizes(it);
+
+                let bom = (db_makloon_cost || []).find(c => {
+                    if (Array.isArray(c.articles) && c.articles.some(a => a.trim().toUpperCase() === art)) return true;
+                    if ((c.model || '').trim().toUpperCase() === art) return true;
+                    if ((c.artikel || '').trim().toUpperCase() === art) return true;
+                    if (c.model && art.startsWith(c.model.trim().toUpperCase())) return true;
+                    return false;
+                });
+
+                if (!bom) {
+                    if (cleanWarna === '-' || cleanWarna === 'SEMUA WARNA' || poColor === cleanWarna || poColor.includes(cleanWarna) || cleanWarna.includes(poColor)) {
+                        if (szIdx !== undefined && szIdx !== null && szIdx >= 0) {
+                            totalSzReq += (parseInt(sArr[szIdx]) || 0);
+                        } else {
+                            totalSzReq += sArr.reduce((a, b) => a + b, 0);
+                        }
+                    }
+                    return;
+                }
+
+                let colIdx = 0;
+                if (Array.isArray(bom.articles) && bom.articles.length > 0) {
+                    const foundIdx = bom.articles.findIndex(a => a.trim().toUpperCase() === art);
+                    if (foundIdx !== -1) colIdx = foundIdx;
+                }
+
+                const validRows = (bom.rows || []).filter(r => {
+                    if (typeof isOngkosOrJasaOrOverhead === 'function' && isOngkosOrJasaOrOverhead(r.bagian, r.bahan)) return false;
+                    return Boolean((r.bahan || '').trim());
+                });
+
+                const isColorMatch = (resolvedColor) => {
+                    if (cleanWarna === '-' || cleanWarna === 'SEMUA WARNA') return true;
+                    if (resolvedColor === '-' || resolvedColor === 'SEMUA WARNA') return true;
+                    return cleanWarna === resolvedColor || cleanWarna.includes(resolvedColor) || resolvedColor.includes(cleanWarna);
+                };
+
+                let exactBahanRows = validRows.filter(r => {
+                    const rCat = categorizeMaterial(r.bagian, r.bahan, r.satuan || 'PSG');
+                    if (rCat !== 'SOLE_SIZED') return false;
+                    const rBahan = (r.bahan || '').trim().toUpperCase();
+                    return rBahan === cleanBahan;
+                });
+
+                let candidateRows = [];
+                if (exactBahanRows.length > 0) {
+                    candidateRows = exactBahanRows.filter(r => {
+                        const resolvedColor = resolveBOMMaterialColor(poColor, r.warna);
+                        return isColorMatch(resolvedColor);
+                    });
+                } else {
+                    let partialBahanRows = validRows.filter(r => {
+                        const rCat = categorizeMaterial(r.bagian, r.bahan, r.satuan || 'PSG');
+                        if (rCat !== 'SOLE_SIZED') return false;
+                        const rBahan = (r.bahan || '').trim().toUpperCase();
+                        return cleanBahan.includes(rBahan) || rBahan.includes(cleanBahan);
+                    });
+                    if (partialBahanRows.length > 0) {
+                        candidateRows = partialBahanRows.filter(r => {
+                            const resolvedColor = resolveBOMMaterialColor(poColor, r.warna);
+                            return isColorMatch(resolvedColor);
+                        });
+                    }
+                }
+
+                candidateRows.forEach(r => {
+                    let rawU = (r.rawUsage && r.rawUsage[colIdx] !== undefined && r.rawUsage[colIdx] !== '') 
+                        ? r.rawUsage[colIdx] 
+                        : ((r.usage && r.usage[colIdx] !== undefined && r.usage[colIdx] !== '') ? r.usage[colIdx] : null);
+                    let u = rawU !== null ? parseFractionOrNumber(rawU) : 1;
+                    if (szIdx !== undefined && szIdx !== null && szIdx >= 0) {
+                        totalSzReq += Math.round((parseInt(sArr[szIdx]) || 0) * (u || 1));
+                    } else {
+                        const itemTotal = parseInt(it.total) || sArr.reduce((a, b) => a + b, 0);
+                        totalSzReq += Math.round(itemTotal * (u || 1));
+                    }
+                });
+            });
+
+            return totalSzReq;
+        }
+
         // 5. Mesin Kalkulator Kebutuhan Bahan PO (BOM x PO Produksi - Support Multi-PO)
         function calculatePORequiredMaterials(poIdOrIds) {
             let targetPoIds = [];
@@ -18512,13 +18613,7 @@
                                     let sumReqSz = 0;
                                     sjAllPos.forEach(pId => {
                                         const pObj = (db_po || []).find(x => x.id === pId);
-                                        let pSzReq = 0;
-                                        if (pObj && pObj.items) {
-                                            pObj.items.forEach(itPo => {
-                                                const sArr = extractPoItemSizes(itPo);
-                                                pSzReq += (parseInt(sArr[szIdx]) || 0);
-                                            });
-                                        }
+                                        const pSzReq = getPOSoleSizeReq(pObj, baseBahan, itWarna, szIdx);
                                         reqByPO.push({ id: pId, req: pSzReq });
                                         sumReqSz += pSzReq;
                                     });
@@ -18561,13 +18656,7 @@
                                         let sumReqSz = 0;
                                         sjAllPos.forEach(pId => {
                                             const pObj = (db_po || []).find(x => x.id === pId);
-                                            let pSzReq = 0;
-                                            if (pObj && pObj.items) {
-                                                pObj.items.forEach(itPo => {
-                                                    const sArr = extractPoItemSizes(itPo);
-                                                    pSzReq += (parseInt(sArr[i]) || 0);
-                                                });
-                                            }
+                                            const pSzReq = getPOSoleSizeReq(pObj, baseBahan, itWarna, i);
                                             reqByPO.push({ id: pId, req: pSzReq });
                                             sumReqSz += pSzReq;
                                         });
@@ -18610,13 +18699,7 @@
                                     let sumReqPairs = 0;
                                     sjAllPos.forEach(pId => {
                                         const pObj = (db_po || []).find(x => x.id === pId);
-                                        let pPairs = 0;
-                                        if (pObj && pObj.items) {
-                                            pObj.items.forEach(itPo => {
-                                                const sArr = extractPoItemSizes(itPo);
-                                                pPairs += sArr.reduce((a, b) => a + b, 0);
-                                            });
-                                        }
+                                        const pPairs = getPOSoleSizeReq(pObj, baseBahan, itWarna);
                                         reqByPO.push({ id: pId, req: pPairs });
                                         sumReqPairs += pPairs;
                                     });
@@ -18625,13 +18708,18 @@
                                         let remShipment = itRawQty;
                                         let targetAlloc = 0;
                                         reqByPO.forEach((poReq, pIdx) => {
+                                            const sKey = `${poReq.id}|${foundKey}|TOTAL`;
+                                            const alreadySentPairs = poSoleSentTracker[sKey] || 0;
+                                            const remReqPairs = Math.max(0, poReq.req - alreadySentPairs);
+
                                             let take = 0;
                                             if (pIdx === reqByPO.length - 1) {
                                                 take = Math.max(0, remShipment);
                                             } else {
-                                                take = Math.min(poReq.req, Math.max(0, remShipment));
+                                                take = Math.min(remReqPairs, Math.max(0, remShipment));
                                             }
                                             remShipment -= take;
+                                            poSoleSentTracker[sKey] = alreadySentPairs + take;
                                             if (targetPoIds.includes(poReq.id)) {
                                                 targetAlloc += take;
                                             }
