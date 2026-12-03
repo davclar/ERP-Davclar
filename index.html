@@ -26804,9 +26804,7 @@
                     <td style="${td}text-align:center;">${i + 1}</td>
                     <td style="${td}">${escSOSum(r.merk)}</td>
                     <td style="${td}font-weight:700;">${escSOSum(r.artikel)}</td>
-                    <td style="${td}">${escSOSum(r.warna || '-')}</td>
-                    <td style="${td}text-align:center;">${escSOSum(stokUkuranRange(r) || '-')}</td>
-                    <td style="${td}text-align:right;">${num(r.awal)}</td>
+                    <td style="${td}">${escSOSum(r.warna || '-')}</td>                    <td style="${td}text-align:right;">${num(r.awal)}</td>
                     <td style="${td}text-align:right;">${num(r.masuk)}</td>
                     <td style="${td}text-align:right;">${num(r.keluar)}</td>
                     <td style="${td}text-align:right;font-weight:800;${r.akhir < 0 ? 'color:#e11d48;' : ''}">${num(r.akhir)}</td>
@@ -26824,13 +26822,13 @@
                 </div>
                 <table style="width:100%;border-collapse:collapse;">
                     <thead><tr>
-                        <th style="${th}">No</th><th style="${th}text-align:left;">Merk</th><th style="${th}text-align:left;">Artikel</th><th style="${th}text-align:left;">Warna</th><th style="${th}">Ukuran</th>
+                        <th style="${th}">No</th><th style="${th}text-align:left;">Merk</th><th style="${th}text-align:left;">Artikel</th><th style="${th}text-align:left;">Warna</th>
                         <th style="${th}">Awal</th><th style="${th}">Masuk</th><th style="${th}">Keluar</th><th style="${th}">Akhir</th>
                         ${labels.map(l => `<th style="${th}">${escSOSum(l)}</th>`).join('')}
                     </tr></thead>
                     <tbody>${body}</tbody>
                     <tfoot><tr style="background:#f3f4f6;font-weight:800;">
-                        <td colspan="5" style="${td}text-align:right;font-weight:800;">TOTAL</td>
+                        <td colspan="4" style="${td}text-align:right;font-weight:800;">TOTAL</td>
                         <td style="${td}text-align:right;font-weight:800;">${num(tot.awal)}</td>
                         <td style="${td}text-align:right;font-weight:800;">${num(tot.masuk)}</td>
                         <td style="${td}text-align:right;font-weight:800;">${num(tot.keluar)}</td>
@@ -26849,7 +26847,7 @@
             if (!rows.length) return showToast('Tidak ada data stok untuk diexport', 'error');
             const labels = getKartuStokLabels(rows);
             const data = rows.map(r => {
-                const o = { 'Prod ID': r.prodId, 'Merk': r.merk, 'Artikel': r.artikel, 'Warna': r.warna, 'Ukuran': stokUkuranRange(r), 'Stok Awal': r.awal, 'Masuk': r.masuk, 'Keluar': r.keluar, 'Stok Akhir': r.akhir };
+                const o = { 'Prod ID': r.prodId, 'Merk': r.merk, 'Artikel': r.artikel, 'Warna': r.warna, 'Stok Awal': r.awal, 'Masuk': r.masuk, 'Keluar': r.keluar, 'Stok Akhir': r.akhir };
                 labels.forEach(l => o[l] = r.sizeAkhir[l] || 0);
                 o['HPP'] = r.hpp;
                 o['Nilai Stok'] = r.akhir > 0 ? r.akhir * r.hpp : 0;
