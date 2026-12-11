@@ -14008,61 +14008,128 @@
                 let iSub = headers.findIndex(h => h === 'ITEM_SUBTOTAL');
 
                 // Wadah sementara untuk mengumpulkan baris-baris Excel menjadi 1 Dokumen SO
-                let soMap = {}; 
+                let soMap = {};
+                let skippedSO = 0;
+
+                // --- AUTO-ISI: kolom yang kosong / tidak ada di file diisi dari master data ---
+                // Nilai sel: null jika kolomnya tidak ada atau selnya kosong (beda dengan "0")
+                const cell = (cols, idx) => (idx >= 0 && cols[idx] !== undefined && String(cols[idx]).trim() !== '') ? String(cols[idx]).trim() : null;
+                const todayStr = toSODateStr(new Date());
+                const auto = { id: 0, tanggal: 0, cust: 0, barang: 0, harga: 0 };
+                const prodTakAda = new Set();
+                const findCust = (nama) => (db_customer || []).find(c => String(c.nama || '').trim().toUpperCase() === nama);
+                const findBarang = (pid) => pid ? (db_databarang || []).find(b => String(b.prodId || '').trim().toUpperCase() === pid) : null;
 
                 // --- 2. PROSES BACA DATA BARIS PER BARIS ---
                 for (let i = 1; i < lines.length; i++) {
                     const line = lines[i].replace(/[\r\n]/g, '');
-                    if (!line) continue; 
-                    const cols = parseLine(line, separator); 
+                    if (!line) continue;
+                    const cols = parseLine(line, separator);
 
-                    let soId = cols[iId] ? cols[iId].trim().toUpperCase() : "";
-                    if (!soId) continue; // Wajib ada ID SO untuk grouping
+                    let soId = (cell(cols, iId) || '').toUpperCase();
+                    const tokoCsv = (cell(cols, iToko) || '').toUpperCase();
+                    const tglCsv = cell(cols, iTgl);
 
-                    // Jika SO ini belum ada di map, buatkan rumah (Header) baru
-                    if (!soMap[soId]) {
-                        soMap[soId] = {
-                            id: soId,
-                            tanggal: cols[iTgl] ? cols[iTgl].trim() : "",
-                            toko: cols[iToko] ? cols[iToko].trim().toUpperCase() : "",
-                            alamat: cols[iAlamat] ? cols[iAlamat].trim() : "",
-                            type: cols[iType] ? cols[iType].trim().toUpperCase() : "PUTUS",
-                            disc: parseFloat(cols[iDisc] ? String(cols[iDisc]).replace(/,/g, '.') : '0') || 0,
-                            disc2: parseFloat(cols[iDisc2] ? String(cols[iDisc2]).replace(/,/g, '.') : '0') || 0,
-                            status: cols[iStatus] ? cols[iStatus].trim().toUpperCase() : "PROSES",
-                            items: [] // Siapkan keranjang kosong untuk rincian barang
-                        };
+                    // Tanpa No. SO: dikelompokkan otomatis per toko (+ tanggal jika ada), nomor dibuat setelah loop
+                    let key = soId;
+                    if (!soId) {
+                        if (!tokoCsv) { skippedSO++; continue; } // Minimal harus ada No. SO atau Toko
+                        key = `AUTO|${tokoCsv}|${tglCsv || ''}`;
                     }
 
-                    // Susun Rincian Barangnya
-                    let prodId = cols[iPId] ? cols[iPId].trim().toUpperCase() : "";
-                    let art = cols[iArt] ? cols[iArt].trim().toUpperCase() : "";
-                    
+                    // Jika SO ini belum ada di map, buatkan rumah (Header) baru
+                    if (!soMap[key]) {
+                        const cust = findCust(tokoCsv);
+                        const typeCsv = cell(cols, iType), discCsv = cell(cols, iDisc), disc2Csv = cell(cols, iDisc2), alamatCsv = cell(cols, iAlamat);
+                        const header = {
+                            id: soId,
+                            tanggal: tglCsv || todayStr,
+                            toko: tokoCsv,
+                            alamat: alamatCsv !== null ? alamatCsv : (cust ? (cust.alamat || '') : ''),
+                            type: typeCsv !== null ? typeCsv.toUpperCase() : ((cust && cust.type) ? String(cust.type).toUpperCase() : 'PUTUS'),
+                            disc: discCsv !== null ? (parseFloat(discCsv.replace(/,/g, '.')) || 0) : (cust ? (parseFloat(cust.disc1) || 0) : 0),
+                            disc2: disc2Csv !== null ? (parseFloat(disc2Csv.replace(/,/g, '.')) || 0) : (cust ? (parseFloat(cust.disc2) || 0) : 0),
+                            status: (cell(cols, iStatus) || 'BELUM DIKIRIM').toUpperCase(),
+                            items: [] // Siapkan keranjang kosong untuk rincian barang
+                        };
+                        if (!soId) { header._autoId = true; auto.id++; }
+                        if (!tglCsv) { header._autoTgl = true; auto.tanggal++; }
+                        if (cust && (typeCsv === null || discCsv === null || disc2Csv === null || alamatCsv === null)) { header._autoCust = true; auto.cust++; }
+                        soMap[key] = header;
+                    }
+
+                    // Susun Rincian Barangnya (kolom kosong diambil dari Data Barang via Prod ID)
+                    let prodId = (cell(cols, iPId) || '').toUpperCase();
+                    const brg = findBarang(prodId);
+                    let art = (cell(cols, iArt) || '').toUpperCase();
+                    let merk = (cell(cols, iMerk) || '').toUpperCase();
+                    let warna = (cell(cols, iWrn) || '').toUpperCase();
+                    const hargaCsv = cell(cols, iHrg);
+                    let harga = hargaCsv !== null ? (parseFloat(hargaCsv.replace(/[^0-9]/g, '')) || 0) : 0;
+                    let isiOtomatis = false;
+                    if (brg) {
+                        if (!art) { art = String(brg.artikel || '').toUpperCase(); isiOtomatis = true; }
+                        if (!merk) { merk = String(brg.merk || '').toUpperCase(); isiOtomatis = true; }
+                        if (!warna) { warna = String(brg.warna || '').toUpperCase(); isiOtomatis = true; }
+                        if (hargaCsv === null) { harga = parseFloat(brg.hargaJual) || 0; auto.harga++; isiOtomatis = true; }
+                    } else if (prodId && !art) {
+                        prodTakAda.add(prodId);
+                    }
+
                     // Hanya masukkan ke array items jika baris ini punya artikel/prodId
                     if (prodId || art) {
+                        if (isiOtomatis) auto.barang++;
                         let itemDetail = {
                             prodId: prodId,
-                            merk: cols[iMerk] ? cols[iMerk].trim().toUpperCase() : "",
+                            merk: merk,
                             artikel: art,
-                            warna: cols[iWrn] ? cols[iWrn].trim().toUpperCase() : "",
-                            harga: parseFloat(cols[iHrg] ? String(cols[iHrg]).replace(/[^0-9]/g, '') : '0') || 0,
+                            warna: warna,
+                            namaBarang: (warna && warna !== '-') ? `${art} ${warna}` : art,
+                            harga: harga,
                             s1: parseInt(cols[iS1]) || 0,
                             s2: parseInt(cols[iS2]) || 0,
                             s3: parseInt(cols[iS3]) || 0,
                             s4: parseInt(cols[iS4]) || 0,
                             s5: parseInt(cols[iS5]) || 0,
                             s6: parseInt(cols[iS6]) || 0,
-                            total: parseInt(cols[iTot]) || 0,
-                            subtotal: parseFloat(cols[iSub] ? String(cols[iSub]).replace(/[^0-9]/g, '') : '0') || 0
+                            total: 0,
+                            subtotal: 0
                         };
-                        
-                        // Hitung ulang total QTY & Subtotal untuk jaga-jaga kalau Excelnya diubah manual tapi rumusnya gak jalan
+                        if (isiOtomatis) itemDetail._auto = true;
+
+                        // Hitung ulang total QTY & Subtotal (kolom total / subtotal di file diabaikan)
                         itemDetail.total = itemDetail.s1 + itemDetail.s2 + itemDetail.s3 + itemDetail.s4 + itemDetail.s5 + itemDetail.s6;
                         itemDetail.subtotal = itemDetail.total * itemDetail.harga;
 
-                        soMap[soId].items.push(itemDetail);
+                        soMap[key].items.push(itemDetail);
                     }
                 }
+
+                // Nomor SO otomatis: format sama dengan form (SO + tanggal hari ini + urut 3 digit)
+                {
+                    const d = new Date();
+                    const prefix = `SO${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+                    const dipakai = new Set([...db_so.map(s => s.id), ...Object.values(soMap).map(s => s.id).filter(Boolean)]);
+                    let seq = 1;
+                    db_so.filter(s => String(s.id || '').startsWith(prefix)).forEach(s => { const n = parseInt(String(s.id).slice(-3)); if (n >= seq) seq = n + 1; });
+                    Object.values(soMap).forEach(so => {
+                        if (so.id) return;
+                        let id;
+                        do { id = `${prefix}${String(seq++).padStart(3, '0')}`; } while (dipakai.has(id));
+                        dipakai.add(id);
+                        so.id = id;
+                    });
+                }
+
+                // Bersihkan penanda auto-isi sebelum disimpan (tetap dipakai preview lewat salinan)
+                const autoTag = {};
+                Object.values(soMap).forEach(so => {
+                    autoTag[so.id] = { id: !!so._autoId, tgl: !!so._autoTgl, cust: !!so._autoCust, items: so.items.filter(it => it._auto).length };
+                    delete so._autoId; delete so._autoTgl; delete so._autoCust;
+                    so.items.forEach(it => delete it._auto);
+                });
+                // soMap diindeks ulang memakai No. SO final
+                soMap = Object.fromEntries(Object.values(soMap).map(so => [so.id, so]));
 
                 // --- 3. EKSEKUSI PENYIMPANAN KE DATABASE (setelah preview dikonfirmasi) ---
                 const simpanSO = () => {
@@ -14112,9 +14179,20 @@
                 if (tokoTakDikenal.length) warnings.push(`<b>${tokoTakDikenal.length} toko belum terdaftar di Data Customer:</b> ${impEsc(tokoTakDikenal.slice(0, 6).join(', '))}${tokoTakDikenal.length > 6 ? ', ...' : ''}`);
                 if (kosong.length) warnings.push(`<b>${kosong.length} SO tidak punya qty barang:</b> ${impEsc(kosong.slice(0, 6).join(', '))}`);
                 if (nUpdate) warnings.push(`<b>${nUpdate} SO sudah ada</b> (No. SO sama) dan isinya akan <b>ditimpa</b> semua.`);
+                if (skippedSO) warnings.push(`<b>${skippedSO} baris dilewati</b> karena No. SO dan nama toko sama-sama kosong.`);
+                if (prodTakAda.size) warnings.push(`<b>${prodTakAda.size} Prod ID tidak ditemukan di Data Barang</b> — artikel kosong & harga 0: ${impEsc([...prodTakAda].slice(0, 8).join(', '))}${prodTakAda.size > 8 ? ', ...' : ''}`);
+                const nolHarga = soList.reduce((a, so) => a + so.items.filter(it => !it.harga).length, 0);
+                if (nolHarga) warnings.push(`<b>${nolHarga} barang harganya 0</b> (harga tidak diisi di file dan tidak ada Harga Jual di Data Barang).`);
+                // Ringkasan kolom yang diisi otomatis
+                const autoInfo = [];
+                if (auto.id) autoInfo.push(`<b>${auto.id}</b> No. SO dibuat otomatis (per toko${iTgl >= 0 ? ' & tanggal' : ''})`);
+                if (auto.tanggal) autoInfo.push(`<b>${auto.tanggal}</b> SO tanggalnya diisi hari ini`);
+                if (auto.cust) autoInfo.push(`<b>${auto.cust}</b> SO tipe/diskon/alamat diambil dari Data Customer`);
+                if (auto.barang) autoInfo.push(`<b>${auto.barang}</b> barang merk/artikel/warna${auto.harga ? '/harga' : ''} diambil dari Data Barang`);
 
                 showImportPreview({
                     title: 'Preview Import Sales Order (SO)', icon: 'fa-cart-shopping', fileName: file.name,
+                    note: autoInfo.length ? `<div class="bg-sky-50 border border-sky-200 text-sky-800 rounded-lg px-3 py-2 text-xs"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i><b>Diisi otomatis:</b> ${autoInfo.join(' • ')}. Label <span class="font-semibold text-sky-600">biru kecil</span> di tabel menandai data yang diisi otomatis.</div>` : '',
                     cards: [
                         { label: 'Jumlah SO', value: impNum(soList.length), sub: `${impNum(soList.length - nUpdate)} baru • ${impNum(nUpdate)} ditimpa`, color: 'blue' },
                         { label: 'Total Qty', value: `${impNum(soList.reduce((a, so) => a + qtySO(so), 0))} Psg`, sub: `${impNum(soList.reduce((a, so) => a + so.items.length, 0))} baris barang`, color: 'green' },
@@ -14125,7 +14203,18 @@
                     table: {
                         headers: ['No. SO', 'Tanggal', 'Toko', 'Tipe', 'Artikel', 'Qty (Psg)', 'Nilai', 'Status'],
                         align: ['', '', '', '', 'c', 'r', 'r', 'c'],
-                        rows: soList.map(so => [`<b>${impEsc(so.id)}</b>`, impEsc(so.tanggal), impEsc(so.toko), impEsc(so.type), impNum(so.items.length), impNum(qtySO(so)), impNum(nilaiSO(so)), impBadge(db_so.some(s => s.id === so.id) ? 'UPDATE' : 'BARU')])
+                        rows: soList.map(so => {
+                            const tg = autoTag[so.id] || {};
+                            const kecil = (t) => ` <span class="text-[9px] font-semibold text-sky-600">${t}</span>`;
+                            return [
+                                `<b>${impEsc(so.id)}</b>${tg.id ? kecil('otomatis') : ''}`,
+                                `${impEsc(so.tanggal)}${tg.tgl ? kecil('hari ini') : ''}`,
+                                impEsc(so.toko),
+                                `${impEsc(so.type)}${so.disc || so.disc2 ? ` <span class="text-gray-400">(${so.disc}%${so.disc2 ? ' + ' + so.disc2 + '%' : ''})</span>` : ''}${tg.cust ? kecil('dari customer') : ''}`,
+                                `${impNum(so.items.length)}${tg.items ? kecil(tg.items + ' dari Data Barang') : ''}`,
+                                impNum(qtySO(so)), impNum(nilaiSO(so)),
+                                impBadge(db_so.some(s => s.id === so.id) ? 'UPDATE' : 'BARU')];
+                        })
                     },
                     canSave: soList.length > 0,
                     confirmText: `Simpan ${impNum(soList.length)} SO`,
