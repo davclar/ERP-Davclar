@@ -7257,6 +7257,103 @@
         // ==========================================
         // FUNGSI IMPORT CSV DATA BARANG (STANDAR BAKU)
         // ==========================================
+        // =====================================================================
+        // PREVIEW IMPORT (dipakai semua fitur import CSV & restore)
+        // Data baru masuk ke database SETELAH user menekan tombol Simpan.
+        // cfg = { title, icon, fileName, cards:[{label,value,sub,color}], warnings:[str], errors:[str],
+        //         table:{ headers:[str], rows:[[html]], align:[...] }, confirmText, danger, onConfirm, onCancel }
+        // =====================================================================
+        function impEsc(v) {
+            return String(v === undefined || v === null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+        function impNum(v) { return (Number(v) || 0).toLocaleString('id-ID'); }
+        function impRp(v) { return 'Rp ' + Math.round(Number(v) || 0).toLocaleString('id-ID'); }
+        function impBadge(status) {
+            if (status === 'BARU') return '<span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">BARU</span>';
+            if (status === 'UPDATE') return '<span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800" title="Data dengan ID ini sudah ada dan akan ditimpa">DITIMPA</span>';
+            return `<span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-600">${impEsc(status)}</span>`;
+        }
+        // Rentang tanggal dari daftar tanggal (format bebas: YYYY-MM-DD / DD/MM/YYYY)
+        function impDateInfo(dates) {
+            const ok = [], bad = [];
+            dates.forEach(d => { const n = normalizeSODate(d); if (n) ok.push(n); else bad.push(d); });
+            ok.sort();
+            const fmt = (s) => new Date(s + 'T00:00:00').toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+            const range = ok.length ? (ok[0] === ok[ok.length - 1] ? fmt(ok[0]) : `${fmt(ok[0])} – ${fmt(ok[ok.length - 1])}`) : '-';
+            return { range, invalid: bad.length, invalidSample: bad.slice(0, 3) };
+        }
+
+        function showImportPreview(cfg) {
+            let modal = document.getElementById('modal-import-preview');
+            if (!modal) {
+                modal = document.createElement('div');
+                modal.id = 'modal-import-preview';
+                modal.className = 'fixed inset-0 z-[10000] flex items-center justify-center';
+                document.body.appendChild(modal);
+            }
+            const colorMap = {
+                blue: 'from-blue-50 to-indigo-50/50 border-blue-100 text-blue-700',
+                green: 'from-emerald-50 to-teal-50/50 border-emerald-100 text-emerald-700',
+                amber: 'from-amber-50 to-yellow-50/50 border-amber-100 text-amber-700',
+                rose: 'from-rose-50 to-orange-50/50 border-rose-100 text-rose-700',
+                purple: 'from-violet-50 to-purple-50/50 border-violet-100 text-violet-700',
+                gray: 'from-gray-50 to-slate-50/50 border-gray-200 text-gray-600'
+            };
+            const cards = (cfg.cards || []).map(c => `
+                <div class="bg-gradient-to-br ${colorMap[c.color || 'gray']} border rounded-xl p-2.5 md:p-3">
+                    <div class="text-[9px] md:text-[10px] uppercase font-bold tracking-wider">${impEsc(c.label)}</div>
+                    <div class="text-base md:text-lg font-black text-gray-900 leading-tight mt-0.5">${c.value}</div>
+                    ${c.sub ? `<div class="text-[10px] text-gray-500 font-semibold mt-0.5">${c.sub}</div>` : ''}
+                </div>`).join('');
+            const errors = (cfg.errors || []).map(w => `<div class="bg-rose-50 border border-rose-200 text-rose-800 rounded-lg px-3 py-2 text-xs"><i class="fa-solid fa-circle-xmark mr-1"></i>${w}</div>`).join('');
+            const warnings = (cfg.warnings || []).map(w => `<div class="bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-3 py-2 text-xs"><i class="fa-solid fa-triangle-exclamation mr-1"></i>${w}</div>`).join('');
+
+            const t = cfg.table || { headers: [], rows: [] };
+            const MAX_ROWS = 300;
+            const align = t.align || [];
+            const rowsHtml = t.rows.slice(0, MAX_ROWS).map(r => `<tr class="hover:bg-gray-50">${r.map((v, i) => `<td class="py-1.5 px-2 border-b border-gray-100 ${align[i] === 'r' ? 'text-right' : align[i] === 'c' ? 'text-center' : ''}">${v}</td>`).join('')}</tr>`).join('');
+            const canSave = cfg.canSave !== false && !(cfg.errors && cfg.errors.length && cfg.blockOnError);
+
+            modal.innerHTML = `
+                <div class="fixed inset-0 bg-black bg-opacity-50 backdrop-blur-sm" data-imp-cancel></div>
+                <div class="bg-white rounded-2xl shadow-2xl z-10 w-[96%] md:w-11/12 max-w-5xl flex flex-col max-h-[92vh]">
+                    <div class="p-3 md:p-4 border-b border-gray-100 bg-gray-50 rounded-t-2xl flex items-center gap-3 shrink-0">
+                        <div class="w-9 h-9 rounded-lg ${cfg.danger ? 'bg-rose-100 text-rose-600' : 'bg-blue-100 text-blue-600'} flex items-center justify-center shrink-0"><i class="fa-solid ${cfg.icon || 'fa-file-import'}"></i></div>
+                        <div class="min-w-0">
+                            <div class="font-extrabold text-gray-800 text-sm md:text-base">${impEsc(cfg.title)}</div>
+                            <div class="text-[11px] text-gray-500 truncate"><i class="fa-regular fa-file mr-1"></i>${impEsc(cfg.fileName || '')} • Periksa dulu sebelum disimpan</div>
+                        </div>
+                    </div>
+                    <div class="flex-1 overflow-y-auto p-3 md:p-5 space-y-3">
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-2">${cards}</div>
+                        ${errors}${warnings}
+                        ${cfg.note ? `<div class="text-[11px] text-gray-500">${cfg.note}</div>` : ''}
+                        <div class="border border-gray-200 rounded-lg overflow-auto max-h-[45vh]">
+                            <table class="w-full text-xs whitespace-nowrap">
+                                <thead class="bg-gray-50 sticky top-0 text-[10px] uppercase text-gray-600 tracking-wider">
+                                    <tr>${t.headers.map((h, i) => `<th class="py-2 px-2 border-b border-gray-200 ${align[i] === 'r' ? 'text-right' : align[i] === 'c' ? 'text-center' : 'text-left'}">${impEsc(h)}</th>`).join('')}</tr>
+                                </thead>
+                                <tbody>${rowsHtml || `<tr><td colspan="${t.headers.length || 1}" class="py-8 text-center text-gray-400">Tidak ada data yang bisa diimport</td></tr>`}</tbody>
+                            </table>
+                        </div>
+                        ${t.rows.length > MAX_ROWS ? `<div class="text-[11px] text-gray-500">Menampilkan ${MAX_ROWS} dari ${impNum(t.rows.length)} baris (semua tetap ikut disimpan).</div>` : ''}
+                    </div>
+                    <div class="p-3 md:p-4 border-t border-gray-100 flex flex-col-reverse sm:flex-row justify-end gap-2 shrink-0">
+                        <button type="button" data-imp-cancel class="px-4 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-sm font-bold">Batal</button>
+                        <button type="button" data-imp-ok ${canSave ? '' : 'disabled'} class="px-4 py-2 rounded-lg ${cfg.danger ? 'bg-rose-600 hover:bg-rose-700' : 'bg-blue-600 hover:bg-blue-700'} text-white text-sm font-bold disabled:opacity-40 disabled:cursor-not-allowed"><i class="fa-solid fa-floppy-disk mr-1.5"></i>${impEsc(cfg.confirmText || 'Simpan')}</button>
+                    </div>
+                </div>`;
+            modal.classList.remove('hidden');
+
+            const close = () => { modal.classList.add('hidden'); modal.innerHTML = ''; };
+            modal.querySelectorAll('[data-imp-cancel]').forEach(el => el.onclick = () => {
+                close();
+                if (typeof cfg.onCancel === 'function') cfg.onCancel();
+                if (typeof showToast === 'function') showToast('Import dibatalkan, tidak ada data yang diubah.', 'info');
+            });
+            modal.querySelector('[data-imp-ok]').onclick = () => { close(); cfg.onConfirm(); };
+        }
+
         function importCSV(event) {
             const file = event.target.files[0];
             if (!file) return;
@@ -7303,16 +7400,21 @@
                     return result;
                 }
 
+                // Kumpulkan dulu (belum disimpan) -> preview -> simpan setelah dikonfirmasi
+                const incoming = [];
+                let skipped = 0;
+
                 // Kita mulai dari baris ke-1 (baris ke-0 adalah Header)
                 for (let i = 1; i < rows.length; i++) {
                     const line = rows[i].trim();
-                    if (!line) continue; 
+                    if (!line) continue;
 
-                    const cols = parseLine(line, separator); 
+                    const cols = parseLine(line, separator);
 
                     // Pastikan jumlah kolom mencukupi (minimal sampai kolom ke-8 / hargaJual)
                     // Format Baku Export kita: [prodId, urut, merk, kategori, artikel, warna, artikelWarna, hpp, hargaJual]
-                    if (cols.length >= 8) {
+                    if (cols.length < 8) { skipped++; continue; }
+                    {
                         const prodId = cols[0] ? cols[0].trim().toUpperCase() : "";
                         const urut = cols[1] ? cols[1].trim() : "";
                         const merk = cols[2] ? cols[2].trim().toUpperCase() : "";
@@ -7329,32 +7431,69 @@
                         const hargaJual = parseInt(cols[8] ? String(cols[8]).replace(/[^0-9]/g, '') : '0') || 0;
 
                         // Tolak jika Prod ID atau Artikel kosong
-                        if (prodId === "" || artikel === "") continue;
+                        if (prodId === "" || artikel === "") { skipped++; continue; }
 
-                        const newItem = { prodId, artikelWarna, artikel, warna, hpp, hargaJual, urut, merk, kategori };
-
-                        const existingIndex = db_databarang.findIndex(item => item.prodId === prodId);
-                        if(existingIndex >= 0) {
-                            db_databarang[existingIndex] = newItem;
-                            countUpdate++;
-                        } else {
-                            db_databarang.unshift(newItem); // Tambahkan di atas
-                            countBaru++;
-                        }
+                        incoming.push({ prodId, artikelWarna, artikel, warna, hpp, hargaJual, urut, merk, kategori });
                     }
                 }
 
-                // Simpan ke LocalStorage dan Render
-                localStorage.setItem('davclar_barang', JSON.stringify(db_databarang));
-            window.firebaseWrite('davclar_barang', db_databarang);
-                itemCurrentPage = 1;
-                renderItemTable();
-                
-                if (typeof showToast === "function") {
-                    showToast(`Upload Data Barang Selesai!\n- ${countBaru} Barang Baru Ditambahkan\n- ${countUpdate} Barang Diperbarui`, 'success');
-                } else {
-                    alert(`Upload Data Barang Selesai!\n- ${countBaru} Barang Baru Ditambahkan\n- ${countUpdate} Barang Diperbarui`);
-                }
+                // ---------- PREVIEW ----------
+                const seen = {};
+                const dupIds = new Set();
+                incoming.forEach(it => { if (seen[it.prodId]) dupIds.add(it.prodId); seen[it.prodId] = true; });
+                const statusOf = (it) => db_databarang.some(b => b.prodId === it.prodId) ? 'UPDATE' : 'BARU';
+                const uniqIds = [...new Set(incoming.map(it => it.prodId))];
+                const nUpdate = uniqIds.filter(id => db_databarang.some(b => b.prodId === id)).length;
+                const nBaru = uniqIds.length - nUpdate;
+                const warnings = [];
+                if (skipped) warnings.push(`<b>${skipped} baris dilewati</b> karena Prod ID / Artikel kosong atau kolomnya kurang.`);
+                if (dupIds.size) warnings.push(`<b>${dupIds.size} Prod ID muncul lebih dari sekali</b> di file (yang terakhir dipakai): ${impEsc([...dupIds].slice(0, 6).join(', '))}${dupIds.size > 6 ? ', ...' : ''}`);
+                const noHpp = incoming.filter(it => !it.hpp).length, noJual = incoming.filter(it => !it.hargaJual).length;
+                if (noHpp) warnings.push(`<b>${noHpp} barang HPP-nya 0.</b>`);
+                if (noJual) warnings.push(`<b>${noJual} barang Harga Jual-nya 0.</b>`);
+                if (nUpdate) warnings.push(`<b>${nUpdate} barang sudah ada</b> (Prod ID sama) dan datanya akan <b>ditimpa</b>.`);
+
+                showImportPreview({
+                    title: 'Preview Import Data Barang', icon: 'fa-box', fileName: file.name,
+                    cards: [
+                        { label: 'Total Barang', value: impNum(uniqIds.length), sub: `${impNum(incoming.length)} baris valid`, color: 'blue' },
+                        { label: 'Baru', value: impNum(nBaru), color: 'green' },
+                        { label: 'Ditimpa', value: impNum(nUpdate), color: 'amber' },
+                        { label: 'Merk / Artikel', value: `${impNum(new Set(incoming.map(it => it.merk)).size)} / ${impNum(new Set(incoming.map(it => it.artikel)).size)}`, sub: [...new Set(incoming.map(it => it.merk))].slice(0, 3).map(impEsc).join(', '), color: 'purple' }
+                    ],
+                    warnings,
+                    table: {
+                        headers: ['Prod ID', 'Merk', 'Artikel', 'Warna', 'Kategori', 'HPP', 'Harga Jual', 'Status'],
+                        align: ['', '', '', '', '', 'r', 'r', 'c'],
+                        rows: incoming.map(it => [impEsc(it.prodId), impEsc(it.merk), `<b>${impEsc(it.artikel)}</b>`, impEsc(it.warna), impEsc(it.kategori), impNum(it.hpp), impNum(it.hargaJual), impBadge(statusOf(it))])
+                    },
+                    canSave: incoming.length > 0,
+                    confirmText: `Simpan ${impNum(uniqIds.length)} Barang`,
+                    onConfirm: () => {
+                        incoming.forEach(newItem => {
+                            const existingIndex = db_databarang.findIndex(item => item.prodId === newItem.prodId);
+                            if(existingIndex >= 0) {
+                                db_databarang[existingIndex] = newItem;
+                                countUpdate++;
+                            } else {
+                                db_databarang.unshift(newItem); // Tambahkan di atas
+                                countBaru++;
+                            }
+                        });
+
+                        // Simpan ke LocalStorage dan Render
+                        localStorage.setItem('davclar_barang', JSON.stringify(db_databarang));
+                        window.firebaseWrite('davclar_barang', db_databarang);
+                        itemCurrentPage = 1;
+                        renderItemTable();
+
+                        if (typeof showToast === "function") {
+                            showToast(`Upload Data Barang Selesai!\n- ${countBaru} Barang Baru Ditambahkan\n- ${countUpdate} Barang Diperbarui`, 'success');
+                        } else {
+                            alert(`Upload Data Barang Selesai!\n- ${countBaru} Barang Baru Ditambahkan\n- ${countUpdate} Barang Diperbarui`);
+                        }
+                    }
+                });
                 event.target.value = ''; // Reset tombol input
             };
             
@@ -11907,16 +12046,20 @@
                 if(iDisc1 === -1) iDisc1 = 9; if(iDisc2 === -1) iDisc2 = 10; if(iRate === -1) iRate = 11;
                 if(iKet === -1) iKet = 12;
 
+                // Kumpulkan dulu (belum disimpan) -> preview -> simpan setelah dikonfirmasi
+                const incoming = [];
+                let skipped = 0;
+
                 // --- 2. PROSES BACA DATA (BARIS 1 SAMPAI HABIS) ---
                 for (let i = 1; i < lines.length; i++) {
                     const line = lines[i].replace(/[\r\n]/g, '');
-                    if (!line) continue; 
-                    
-                    const cols = parseLine(line, separator); 
+                    if (!line) continue;
+
+                    const cols = parseLine(line, separator);
 
                     // Tarik data pakai index Mata Elang!
                     let nama = cols[iNama] ? cols[iNama].trim().toUpperCase() : "";
-                    if (nama === "") continue; // Kalau nama toko kosong, lewati
+                    if (nama === "") { skipped++; continue; } // Kalau nama toko kosong, lewati
 
                     let idCsv = cols[iId] ? cols[iId].trim() : "";
                     let kota = cols[iKota] ? cols[iKota].trim().toUpperCase() : "";
@@ -11942,36 +12085,74 @@
                         idCsv = "CUST-" + Date.now() + Math.floor(Math.random() * 100); 
                     }
 
-                    const newCustomer = { id: idCsv, nama, kota, region, alamat, tlp, bank, sales, type, disc1, disc2, rate, ket };
-
-                    // CEK KEMBAR: Update kalau nama tokonya udah ada, biar nggak dobel!
-                    const existingIndex = db_customer.findIndex(c => c.id === idCsv || c.nama === nama);
-                    
-                    if(existingIndex >= 0) {
-                        newCustomer.id = db_customer[existingIndex].id; // Pertahankan ID lama
-                        db_customer[existingIndex] = newCustomer;
-                        countUpdate++;
-                    } else {
-                        db_customer.unshift(newCustomer); // Tambah toko baru di atas
-                        countBaru++;
-                    }
+                    incoming.push({ id: idCsv, nama, kota, region, alamat, tlp, bank, sales, type, disc1, disc2, rate, ket });
                 }
 
-                if(countBaru > 0 || countUpdate > 0) {
-                    localStorage.setItem('davclar_customer', JSON.stringify(db_customer));
-            window.firebaseWrite('davclar_customer', db_customer);
-                    
-                    // Panggil fungsi render list customer punya Bosku
-                    if(typeof renderCustomerList === 'function') renderCustomerList();
-                    if(typeof renderCustomerTable === 'function') renderCustomerTable(); 
-                    
-                    if(typeof showToast === 'function') {
-                        showToast(`✅ Import Customer Berhasil! \n${countBaru} Baru, ${countUpdate} Update.`, "success");
-                    } else {
-                        alert(`Import Customer Berhasil! \n${countBaru} Baru, ${countUpdate} Update.`);
+                // ---------- PREVIEW ----------
+                const namaCount = {};
+                incoming.forEach(c => namaCount[c.nama] = (namaCount[c.nama] || 0) + 1);
+                const dupNama = Object.keys(namaCount).filter(n => namaCount[n] > 1);
+                const statusOf = (c) => db_customer.some(x => x.id === c.id || x.nama === c.nama) ? 'UPDATE' : 'BARU';
+                const uniqNama = Object.keys(namaCount);
+                const nUpdate = uniqNama.filter(n => incoming.some(c => c.nama === n && statusOf(c) === 'UPDATE')).length;
+                const nBaru = uniqNama.length - nUpdate;
+                const salesList = [...new Set(incoming.map(c => c.sales).filter(Boolean))];
+                const konsi = incoming.filter(c => (c.type || '').includes('KONSI')).length;
+                const userNames = (db_users || []).map(u => String(u.username || '').toUpperCase());
+                const salesTakDikenal = salesList.filter(s => s !== '-' && !userNames.includes(s));
+                const warnings = [];
+                if (skipped) warnings.push(`<b>${skipped} baris dilewati</b> karena nama toko kosong.`);
+                if (dupNama.length) warnings.push(`<b>${dupNama.length} nama toko muncul lebih dari sekali</b> di file (yang terakhir dipakai): ${impEsc(dupNama.slice(0, 6).join(', '))}${dupNama.length > 6 ? ', ...' : ''}`);
+                if (salesTakDikenal.length) warnings.push(`<b>Sales tidak ditemukan di User Management:</b> ${impEsc(salesTakDikenal.join(', '))}`);
+                if (nUpdate) warnings.push(`<b>${nUpdate} toko sudah ada</b> (ID / nama sama) dan datanya akan <b>ditimpa</b>.`);
+
+                showImportPreview({
+                    title: 'Preview Import Data Customer', icon: 'fa-users', fileName: file.name,
+                    cards: [
+                        { label: 'Total Toko', value: impNum(uniqNama.length), sub: `${impNum(incoming.length)} baris valid`, color: 'blue' },
+                        { label: 'Baru', value: impNum(nBaru), color: 'green' },
+                        { label: 'Ditimpa', value: impNum(nUpdate), color: 'amber' },
+                        { label: 'Sales / Konsinyasi', value: `${impNum(salesList.length)} / ${impNum(konsi)}`, sub: `${impNum(new Set(incoming.map(c => c.region).filter(Boolean)).size)} region`, color: 'purple' }
+                    ],
+                    warnings,
+                    table: {
+                        headers: ['Nama Toko', 'Kota', 'Region', 'Sales', 'Tipe', 'Disc', 'Rate', 'Status'],
+                        align: ['', '', '', '', '', 'c', 'c', 'c'],
+                        rows: incoming.map(c => [`<b>${impEsc(c.nama)}</b>`, impEsc(c.kota), impEsc(c.region), impEsc(c.sales), impEsc(c.type), `${c.disc1}%${c.disc2 ? ' + ' + c.disc2 + '%' : ''}`, `${c.rate}%`, impBadge(statusOf(c))])
+                    },
+                    canSave: incoming.length > 0,
+                    confirmText: `Simpan ${impNum(uniqNama.length)} Toko`,
+                    onConfirm: () => {
+                        incoming.forEach(newCustomer => {
+                            // CEK KEMBAR: Update kalau nama tokonya udah ada, biar nggak dobel!
+                            const existingIndex = db_customer.findIndex(c => c.id === newCustomer.id || c.nama === newCustomer.nama);
+                            if(existingIndex >= 0) {
+                                newCustomer.id = db_customer[existingIndex].id; // Pertahankan ID lama
+                                db_customer[existingIndex] = newCustomer;
+                                countUpdate++;
+                            } else {
+                                db_customer.unshift(newCustomer); // Tambah toko baru di atas
+                                countBaru++;
+                            }
+                        });
+
+                        if(countBaru > 0 || countUpdate > 0) {
+                            localStorage.setItem('davclar_customer', JSON.stringify(db_customer));
+                            window.firebaseWrite('davclar_customer', db_customer);
+
+                            // Panggil fungsi render list customer punya Bosku
+                            if(typeof renderCustomerList === 'function') renderCustomerList();
+                            if(typeof renderCustomerTable === 'function') renderCustomerTable();
+
+                            if(typeof showToast === 'function') {
+                                showToast(`✅ Import Customer Berhasil! \n${countBaru} Baru, ${countUpdate} Update.`, "success");
+                            } else {
+                                alert(`Import Customer Berhasil! \n${countBaru} Baru, ${countUpdate} Update.`);
+                            }
+                        }
                     }
-                }
-                event.target.value = ''; 
+                });
+                event.target.value = '';
             };
             
             reader.readAsText(file);
@@ -13421,79 +13602,105 @@
             const file = event.target.files[0];
             if (!file) return;
 
-            // Minta persetujuan ketat karena ini akan menimpa data!
-            const isConfirmed = await showConfirm(
-                "Restore Database", 
-                "PERINGATAN BAHAYA!<br><br>Seluruh data saat ini akan <b>DITIMPA FULL</b> dengan data dari file backup. Pastikan file yang Anda pilih sudah benar.<br><br>Lanjutkan?", 
-                "danger"
-            );
-
-            if (!isConfirmed) {
-                event.target.value = ''; // Reset input kalau batal
-                return;
-            }
+            // Daftar tabel yang ikut dibackup/restore (urutan & nama tampilan)
+            const RESTORE_TABLES = [
+                ['davclar_barang', 'Data Barang', () => db_databarang],
+                ['davclar_customer', 'Data Customer', () => db_customer],
+                ['davclar_po', 'PO Produksi', () => db_po],
+                ['davclar_so', 'Order Data (SO)', () => db_so],
+                ['davclar_invoice', 'Invoice', () => db_invoice],
+                ['davclar_payment', 'Payment / Buku Kas', () => db_payment],
+                ['davclar_kontrabon', 'Kontra Bon', () => db_kontrabon],
+                ['davclar_sales_cp', 'Pencairan Komisi', () => db_sales_cp],
+                ['davclar_kasbon', 'Kasbon Sales', () => db_kasbon],
+                ['davclar_users', 'User', () => db_users],
+                ['davclar_makloon_cost', 'Setting Cost Makloon', () => (typeof db_makloon_cost !== 'undefined' ? db_makloon_cost : [])],
+                ['davclar_makloon_kirim', 'Kirim Bahan (Surat Jalan)', () => (typeof db_makloon_kirim !== 'undefined' ? db_makloon_kirim : [])],
+                ['davclar_makloon_kasbon', 'Kasbon Makloon', () => (typeof db_makloon_kasbon !== 'undefined' ? db_makloon_kasbon : [])],
+                ['davclar_makloon_bayar', 'Pembayaran Makloon', () => (typeof db_makloon_bayar !== 'undefined' ? db_makloon_bayar : [])],
+                ['davclar_makloon_qc', 'Penerimaan & QC', () => (typeof db_makloon_qc !== 'undefined' ? db_makloon_qc : [])],
+                ['davclar_bahan_stok', 'Master Bahan Baku', () => (typeof db_bahan_stok !== 'undefined' ? db_bahan_stok : [])],
+                ['davclar_bahan_masuk', 'Bahan Masuk', () => (typeof db_bahan_masuk !== 'undefined' ? db_bahan_masuk : [])]
+            ];
+            const countOf = (v) => Array.isArray(v) ? v.length : (v && typeof v === 'object' ? Object.keys(v).length : 0);
 
             const reader = new FileReader();
             reader.onload = function(e) {
+                let data;
                 try {
-                    const data = JSON.parse(e.target.result);
-                    
-                    // Validasi sederhana: Apakah ini beneran file backup Davclar?
-                    if (data && (data.davclar_barang || data.davclar_customer || data.davclar_invoice)) {
-                        
-                        // Timpa seluruh LocalStorage
-                        if(data.davclar_barang) localStorage.setItem('davclar_barang', JSON.stringify(data.davclar_barang));
-            window.firebaseWrite('davclar_barang', data.davclar_barang);
-                        if(data.davclar_customer) localStorage.setItem('davclar_customer', JSON.stringify(data.davclar_customer));
-            window.firebaseWrite('davclar_customer', data.davclar_customer);
-                        if(data.davclar_po) localStorage.setItem('davclar_po', JSON.stringify(data.davclar_po));
-            window.firebaseWrite('davclar_po', data.davclar_po);
-                        if(data.davclar_so) localStorage.setItem('davclar_so', JSON.stringify(data.davclar_so));
-            window.firebaseWrite('davclar_so', data.davclar_so);
-                        if(data.davclar_invoice) localStorage.setItem('davclar_invoice', JSON.stringify(data.davclar_invoice));
-            window.firebaseWrite('davclar_invoice', data.davclar_invoice);
-                        if(data.davclar_payment) localStorage.setItem('davclar_payment', JSON.stringify(data.davclar_payment));
-            window.firebaseWrite('davclar_payment', data.davclar_payment);
-                        if(data.davclar_kontrabon) localStorage.setItem('davclar_kontrabon', JSON.stringify(data.davclar_kontrabon));
-            window.firebaseWrite('davclar_kontrabon', data.davclar_kontrabon);
-                        if(data.davclar_sales_cp) localStorage.setItem('davclar_sales_cp', JSON.stringify(data.davclar_sales_cp));
-            window.firebaseWrite('davclar_sales_cp', data.davclar_sales_cp);
-                        if(data.davclar_kasbon) localStorage.setItem('davclar_kasbon', JSON.stringify(data.davclar_kasbon));
-            window.firebaseWrite('davclar_kasbon', data.davclar_kasbon);
-                        if(data.davclar_users) localStorage.setItem('davclar_users', JSON.stringify(data.davclar_users));
-            window.firebaseWrite('davclar_users', data.davclar_users);
-                        if(data.davclar_makloon_cost) localStorage.setItem('davclar_makloon_cost', JSON.stringify(data.davclar_makloon_cost));
-            window.firebaseWrite('davclar_makloon_cost', data.davclar_makloon_cost);
-                        if(data.davclar_makloon_kirim) localStorage.setItem('davclar_makloon_kirim', JSON.stringify(data.davclar_makloon_kirim));
-            window.firebaseWrite('davclar_makloon_kirim', data.davclar_makloon_kirim);
-                        if(data.davclar_makloon_kasbon) localStorage.setItem('davclar_makloon_kasbon', JSON.stringify(data.davclar_makloon_kasbon));
-            window.firebaseWrite('davclar_makloon_kasbon', data.davclar_makloon_kasbon);
-                        if(data.davclar_makloon_bayar) localStorage.setItem('davclar_makloon_bayar', JSON.stringify(data.davclar_makloon_bayar));
-            window.firebaseWrite('davclar_makloon_bayar', data.davclar_makloon_bayar);
-                        if(data.davclar_makloon_qc) localStorage.setItem('davclar_makloon_qc', JSON.stringify(data.davclar_makloon_qc));
-            window.firebaseWrite('davclar_makloon_qc', data.davclar_makloon_qc);
-                        if(data.davclar_bahan_stok) localStorage.setItem('davclar_bahan_stok', JSON.stringify(data.davclar_bahan_stok));
-            window.firebaseWrite('davclar_bahan_stok', data.davclar_bahan_stok);
-                        if(data.davclar_bahan_masuk) localStorage.setItem('davclar_bahan_masuk', JSON.stringify(data.davclar_bahan_masuk));
-            window.firebaseWrite('davclar_bahan_masuk', data.davclar_bahan_masuk);
+                    data = JSON.parse(e.target.result);
+                } catch (error) {
+                    console.error("Error parsing backup file:", error);
+                    if(typeof showToast === "function") showToast("Gagal membaca file backup!", "error");
+                    event.target.value = '';
+                    return;
+                }
+
+                // Validasi sederhana: Apakah ini beneran file backup Davclar?
+                if (!(data && (data.davclar_barang || data.davclar_customer || data.davclar_invoice))) {
+                    if(typeof showToast === "function") showToast("Format file tidak dikenali atau rusak!", "error");
+                    event.target.value = '';
+                    return;
+                }
+
+                // ---------- PREVIEW: bandingkan isi sekarang vs isi file per tabel ----------
+                let totalSekarang = 0, totalFile = 0, tabelBerkurang = [], tabelTidakAda = [];
+                const rows = RESTORE_TABLES.map(([key, nama, getNow]) => {
+                    const now = countOf(getNow());
+                    const adaDiFile = !!data[key];
+                    const fileCount = adaDiFile ? countOf(data[key]) : null;
+                    totalSekarang += now;
+                    if (adaDiFile) totalFile += fileCount;
+                    let ket;
+                    if (!adaDiFile) { ket = '<span class="text-gray-400">Tidak ada di file — tidak diubah</span>'; tabelTidakAda.push(nama); }
+                    else {
+                        const diff = fileCount - now;
+                        if (diff < 0) { ket = `<span class="text-rose-600 font-bold">Berkurang ${impNum(-diff)}</span>`; tabelBerkurang.push(`${nama} (${impNum(now)} → ${impNum(fileCount)})`); }
+                        else if (diff > 0) ket = `<span class="text-emerald-600 font-bold">Bertambah ${impNum(diff)}</span>`;
+                        else ket = '<span class="text-gray-500">Sama</span>';
+                    }
+                    return [`<b>${impEsc(nama)}</b>`, impNum(now), adaDiFile ? `<b>${impNum(fileCount)}</b>` : '-', ket];
+                });
+
+                const warnings = [`<b>Seluruh tabel di bawah akan DITIMPA FULL</b> dengan isi file backup (bukan digabung). Data yang dibuat setelah tanggal backup akan hilang.`];
+                if (tabelBerkurang.length) warnings.push(`<b>${tabelBerkurang.length} tabel jumlah datanya akan berkurang:</b> ${impEsc(tabelBerkurang.join(', '))}`);
+                if (tabelTidakAda.length) warnings.push(`Tabel yang tidak ada di file dan dibiarkan apa adanya: ${impEsc(tabelTidakAda.join(', '))}`);
+                // Tanggal transaksi terakhir di file, sebagai petunjuk umur backup
+                const tglTerakhir = ['davclar_invoice', 'davclar_payment', 'davclar_so', 'davclar_po']
+                    .flatMap(k => Array.isArray(data[k]) ? data[k].map(x => normalizeSODate(x && x.tanggal)) : [])
+                    .filter(Boolean).sort().pop();
+
+                showImportPreview({
+                    title: 'Preview Restore Database', icon: 'fa-clock-rotate-left', fileName: file.name, danger: true,
+                    cards: [
+                        { label: 'Tabel di File', value: `${impNum(RESTORE_TABLES.length - tabelTidakAda.length)} / ${RESTORE_TABLES.length}`, color: 'blue' },
+                        { label: 'Total Data Sekarang', value: impNum(totalSekarang), color: 'gray' },
+                        { label: 'Total Data di File', value: impNum(totalFile), sub: `${totalFile - totalSekarang >= 0 ? '+' : ''}${impNum(totalFile - totalSekarang)} dari sekarang`, color: totalFile < totalSekarang ? 'rose' : 'green' },
+                        { label: 'Transaksi Terakhir', value: tglTerakhir ? new Date(tglTerakhir + 'T00:00:00').toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '-', sub: 'di file backup', color: 'amber' }
+                    ],
+                    warnings,
+                    table: { headers: ['Tabel', 'Data Sekarang', 'Data di File', 'Perubahan'], align: ['', 'r', 'r', ''], rows },
+                    confirmText: 'Timpa & Restore Sekarang',
+                    onConfirm: () => {
+                        // Timpa tabel yang ada di file
+                        RESTORE_TABLES.forEach(([key]) => {
+                            if (data[key]) {
+                                localStorage.setItem(key, JSON.stringify(data[key]));
+                                window.firebaseWrite(key, data[key]);
+                            }
+                        });
 
                         if(typeof showToast === "function") showToast("Restore Berhasil! Memuat ulang sistem...", "success");
-                        
+
                         // Paksa reload halaman biar semua data di memori kerestart
                         setTimeout(() => {
                             window.location.reload();
                         }, 1500);
-
-                    } else {
-                        if(typeof showToast === "function") showToast("Format file tidak dikenali atau rusak!", "error");
                     }
-                } catch (error) {
-                    console.error("Error parsing backup file:", error);
-                    if(typeof showToast === "function") showToast("Gagal membaca file backup!", "error");
-                }
+                });
                 event.target.value = ''; // Reset input file
             };
-            
+
             reader.readAsText(file);
         }
 
@@ -13857,38 +14064,74 @@
                     }
                 }
 
-                // --- 3. EKSEKUSI PENYIMPANAN KE DATABASE ---
-                let countBaru = 0;
-                let countUpdate = 0;
+                // --- 3. EKSEKUSI PENYIMPANAN KE DATABASE (setelah preview dikonfirmasi) ---
+                const simpanSO = () => {
+                    let countBaru = 0;
+                    let countUpdate = 0;
 
-                // Loop semua SO yang sudah dirakit ulang dari soMap
-                for (let key in soMap) {
-                    let newSO = soMap[key];
-                    
-                    let existingIndex = db_so.findIndex(s => s.id === newSO.id);
-                    if (existingIndex >= 0) {
-                        db_so[existingIndex] = newSO;
-                        countUpdate++;
-                    } else {
-                        db_so.unshift(newSO);
-                        countBaru++;
-                    }
-                }
+                    // Loop semua SO yang sudah dirakit ulang dari soMap
+                    for (let key in soMap) {
+                        let newSO = soMap[key];
 
-                if(countBaru > 0 || countUpdate > 0) {
-                    localStorage.setItem('davclar_so', JSON.stringify(db_so));
-            window.firebaseWrite('davclar_so', db_so);
-                    
-                    // Render list SO (Sesuaikan dengan nama fungsi render SO Bosku)
-                    if(typeof renderSOList === 'function') renderSOList(); 
-                    
-                    if(typeof showToast === 'function') {
-                        showToast(`✅ Import Sales Order Berhasil! \n${countBaru} SO Baru, ${countUpdate} SO Diupdate.`, "success");
-                    } else {
-                        alert(`Import Sales Order Berhasil! \n${countBaru} SO Baru, ${countUpdate} SO Diupdate.`);
+                        let existingIndex = db_so.findIndex(s => s.id === newSO.id);
+                        if (existingIndex >= 0) {
+                            db_so[existingIndex] = newSO;
+                            countUpdate++;
+                        } else {
+                            db_so.unshift(newSO);
+                            countBaru++;
+                        }
                     }
-                }
-                event.target.value = ''; 
+
+                    if(countBaru > 0 || countUpdate > 0) {
+                        localStorage.setItem('davclar_so', JSON.stringify(db_so));
+                        window.firebaseWrite('davclar_so', db_so);
+
+                        // Render list SO (Sesuaikan dengan nama fungsi render SO Bosku)
+                        if(typeof renderSOList === 'function') renderSOList();
+
+                        if(typeof showToast === 'function') {
+                            showToast(`✅ Import Sales Order Berhasil! \n${countBaru} SO Baru, ${countUpdate} SO Diupdate.`, "success");
+                        } else {
+                            alert(`Import Sales Order Berhasil! \n${countBaru} SO Baru, ${countUpdate} SO Diupdate.`);
+                        }
+                    }
+                };
+
+                // ---------- PREVIEW ----------
+                const soList = Object.values(soMap);
+                const qtySO = (so) => so.items.reduce((a, it) => a + (it.total || 0), 0);
+                const nilaiSO = (so) => so.items.reduce((a, it) => a + (it.subtotal || 0), 0);
+                const nUpdate = soList.filter(so => db_so.some(s => s.id === so.id)).length;
+                const tokoList = [...new Set(soList.map(so => so.toko).filter(Boolean))];
+                const tokoTakDikenal = tokoList.filter(t => !(db_customer || []).some(c => c.nama === t));
+                const kosong = soList.filter(so => !so.items.length || !qtySO(so)).map(so => so.id);
+                const dInfo = impDateInfo(soList.map(so => so.tanggal));
+                const warnings = [];
+                if (dInfo.invalid) warnings.push(`<b>${dInfo.invalid} SO tanggalnya tidak terbaca</b> (contoh: ${impEsc(dInfo.invalidSample.join(', ') || 'kosong')}). Gunakan format YYYY-MM-DD.`);
+                if (tokoTakDikenal.length) warnings.push(`<b>${tokoTakDikenal.length} toko belum terdaftar di Data Customer:</b> ${impEsc(tokoTakDikenal.slice(0, 6).join(', '))}${tokoTakDikenal.length > 6 ? ', ...' : ''}`);
+                if (kosong.length) warnings.push(`<b>${kosong.length} SO tidak punya qty barang:</b> ${impEsc(kosong.slice(0, 6).join(', '))}`);
+                if (nUpdate) warnings.push(`<b>${nUpdate} SO sudah ada</b> (No. SO sama) dan isinya akan <b>ditimpa</b> semua.`);
+
+                showImportPreview({
+                    title: 'Preview Import Sales Order (SO)', icon: 'fa-cart-shopping', fileName: file.name,
+                    cards: [
+                        { label: 'Jumlah SO', value: impNum(soList.length), sub: `${impNum(soList.length - nUpdate)} baru • ${impNum(nUpdate)} ditimpa`, color: 'blue' },
+                        { label: 'Total Qty', value: `${impNum(soList.reduce((a, so) => a + qtySO(so), 0))} Psg`, sub: `${impNum(soList.reduce((a, so) => a + so.items.length, 0))} baris barang`, color: 'green' },
+                        { label: 'Nilai (Bruto)', value: impRp(soList.reduce((a, so) => a + nilaiSO(so), 0)), sub: 'qty × harga, sebelum diskon', color: 'amber' },
+                        { label: 'Toko', value: impNum(tokoList.length), sub: dInfo.range, color: 'purple' }
+                    ],
+                    warnings,
+                    table: {
+                        headers: ['No. SO', 'Tanggal', 'Toko', 'Tipe', 'Artikel', 'Qty (Psg)', 'Nilai', 'Status'],
+                        align: ['', '', '', '', 'c', 'r', 'r', 'c'],
+                        rows: soList.map(so => [`<b>${impEsc(so.id)}</b>`, impEsc(so.tanggal), impEsc(so.toko), impEsc(so.type), impNum(so.items.length), impNum(qtySO(so)), impNum(nilaiSO(so)), impBadge(db_so.some(s => s.id === so.id) ? 'UPDATE' : 'BARU')])
+                    },
+                    canSave: soList.length > 0,
+                    confirmText: `Simpan ${impNum(soList.length)} SO`,
+                    onConfirm: simpanSO
+                });
+                event.target.value = '';
             };
             
             reader.readAsText(file);
@@ -13994,22 +14237,64 @@
                     }
                 }
 
-                // 3. SIMPAN KE DATABASE PO
-                let countBaru = 0, countUpdate = 0;
-                for (let key in poMap) {
-                    let newPO = poMap[key];
-                    let existingIndex = db_po.findIndex(p => p.id === newPO.id);
-                    if (existingIndex >= 0) { db_po[existingIndex] = newPO; countUpdate++; } 
-                    else { db_po.unshift(newPO); countBaru++; }
-                }
+                // 3. SIMPAN KE DATABASE PO (setelah preview dikonfirmasi)
+                const simpanPO = () => {
+                    let countBaru = 0, countUpdate = 0;
+                    for (let key in poMap) {
+                        let newPO = poMap[key];
+                        let existingIndex = db_po.findIndex(p => p.id === newPO.id);
+                        if (existingIndex >= 0) { db_po[existingIndex] = newPO; countUpdate++; }
+                        else { db_po.unshift(newPO); countBaru++; }
+                    }
 
-                if(countBaru > 0 || countUpdate > 0) {
-                    localStorage.setItem('davclar_po', JSON.stringify(db_po));
-            window.firebaseWrite('davclar_po', db_po);
-                    if(typeof renderPOList === 'function') renderPOList(); 
-                    if(typeof showToast === 'function') showToast(`✅ Import PO Selesai! \n${countBaru} Baru, ${countUpdate} Diupdate.`, "success");
-                }
-                event.target.value = ''; 
+                    if(countBaru > 0 || countUpdate > 0) {
+                        localStorage.setItem('davclar_po', JSON.stringify(db_po));
+                        window.firebaseWrite('davclar_po', db_po);
+                        if(typeof renderPOList === 'function') renderPOList();
+                        if(typeof showToast === 'function') showToast(`✅ Import PO Selesai! \n${countBaru} Baru, ${countUpdate} Diupdate.`, "success");
+                    }
+                };
+
+                // ---------- PREVIEW ----------
+                const poList = Object.values(poMap);
+                const qtyPO = (po) => po.items.reduce((a, it) => a + (it.total || 0), 0);
+                const updPO = poList.filter(po => db_po.some(p => p.id === po.id));
+                const makloonList = [...new Set(poList.map(po => po.makloon).filter(Boolean))];
+                const merkList = [...new Set(poList.flatMap(po => po.items.map(it => it.merk)).filter(Boolean))];
+                const artikelSet = new Set(poList.flatMap(po => po.items.map(it => `${it.artikel}|${it.warna}`)));
+                const barangTerdaftar = (it) => (db_databarang || []).some(b => (it.prodId && it.prodId !== 'MANUAL' && b.prodId === it.prodId) || (String(b.artikel || '').toUpperCase() === it.artikel && String(b.warna || '').toUpperCase() === it.warna));
+                const takTerdaftar = [...new Set(poList.flatMap(po => po.items.filter(it => !barangTerdaftar(it)).map(it => `${it.artikel} ${it.warna}`.trim())))];
+                const kosong = poList.filter(po => !qtyPO(po)).map(po => po.id);
+                const dInfo = impDateInfo(poList.map(po => po.tanggal));
+                const warnings = [];
+                if (dInfo.invalid) warnings.push(`<b>${dInfo.invalid} PO tanggalnya tidak terbaca</b> (contoh: ${impEsc(dInfo.invalidSample.join(', ') || 'kosong')}). Gunakan format YYYY-MM-DD.`);
+                if (kosong.length) warnings.push(`<b>${kosong.length} PO tidak punya qty:</b> ${impEsc(kosong.slice(0, 6).join(', '))}`);
+                if (takTerdaftar.length) warnings.push(`<b>${takTerdaftar.length} artikel/warna belum ada di Data Barang</b> (tidak akan terhitung di Kartu Stok): ${impEsc(takTerdaftar.slice(0, 6).join(', '))}${takTerdaftar.length > 6 ? ', ...' : ''}`);
+                if (updPO.length) warnings.push(`<b>${updPO.length} PO sudah ada</b> dan isinya akan <b>ditimpa</b> (status SPK, harga, catatan ikut diganti isi file): ${impEsc(updPO.slice(0, 6).map(p => p.id).join(', '))}${updPO.length > 6 ? ', ...' : ''}`);
+
+                showImportPreview({
+                    title: 'Preview Import PO Produksi', icon: 'fa-industry', fileName: file.name,
+                    cards: [
+                        { label: 'Jumlah PO', value: impNum(poList.length), sub: `${impNum(poList.length - updPO.length)} baru • ${impNum(updPO.length)} ditimpa`, color: 'blue' },
+                        { label: 'Total Qty', value: `${impNum(poList.reduce((a, po) => a + qtyPO(po), 0))} Psg`, sub: `${impNum(poList.reduce((a, po) => a + po.items.length, 0))} baris barang`, color: 'green' },
+                        { label: 'Artikel-Warna', value: impNum(artikelSet.size), sub: merkList.slice(0, 3).map(impEsc).join(', '), color: 'purple' },
+                        { label: 'Makloon', value: impNum(makloonList.length), sub: dInfo.range, color: 'amber' }
+                    ],
+                    warnings,
+                    table: {
+                        headers: ['No. PO', 'Tanggal', 'Makloon', 'Merk', 'Artikel', 'Qty (Psg)', 'Status'],
+                        align: ['', '', '', '', '', 'r', 'c'],
+                        rows: poList.map(po => [
+                            `<b>${impEsc(po.id)}</b>`, impEsc(po.tanggal), impEsc(po.makloon),
+                            impEsc([...new Set(po.items.map(it => it.merk))].join(', ')),
+                            `${impEsc([...new Set(po.items.map(it => it.artikel))].slice(0, 2).join(', '))}${new Set(po.items.map(it => it.artikel)).size > 2 ? ' …' : ''} <span class="text-gray-400">(${po.items.length} item)</span>`,
+                            impNum(qtyPO(po)), impBadge(db_po.some(p => p.id === po.id) ? 'UPDATE' : 'BARU')])
+                    },
+                    canSave: poList.length > 0,
+                    confirmText: `Simpan ${impNum(poList.length)} PO`,
+                    onConfirm: simpanPO
+                });
+                event.target.value = '';
             };
             reader.readAsText(file);
         }
@@ -14196,30 +14481,74 @@
                     delete inv.csvSubtotal;
                     delete inv.csvTotalAkhir;
                     // ==========================================
-
-                    let existingIndex = db_invoice.findIndex(i => i.id === inv.id);
-                    if (existingIndex >= 0) { db_invoice[existingIndex] = inv; countUpdate++; } 
-                    else { db_invoice.unshift(inv); countBaru++; }
                 }
 
-                if(countBaru > 0 || countUpdate > 0) {
-                    localStorage.setItem('davclar_invoice', JSON.stringify(db_invoice));
-            window.firebaseWrite('davclar_invoice', db_invoice);
-                    
-                    affectedSOs.forEach(soId => {
-                        if(typeof recalculateSOStatus === 'function') recalculateSOStatus(soId);
-                    });
-
-                    if(typeof renderInvoiceList === 'function') renderInvoiceList(); 
-                    if(typeof renderSOList === 'function') renderSOList(); 
-                    
-                    if(typeof showToast === 'function') {
-                        showToast(`✅ Import Sukses! Data & Tagihan Ratusan Juta aman terkendali!`, "success");
-                    } else {
-                        alert(`Import Sukses! Data aman.`);
+                // SIMPAN (setelah preview dikonfirmasi)
+                const simpanInvoice = () => {
+                    for (let key in invMap) {
+                        let inv = invMap[key];
+                        let existingIndex = db_invoice.findIndex(i => i.id === inv.id);
+                        if (existingIndex >= 0) { db_invoice[existingIndex] = inv; countUpdate++; }
+                        else { db_invoice.unshift(inv); countBaru++; }
                     }
-                }
-                event.target.value = ''; 
+
+                    if(countBaru > 0 || countUpdate > 0) {
+                        localStorage.setItem('davclar_invoice', JSON.stringify(db_invoice));
+                        window.firebaseWrite('davclar_invoice', db_invoice);
+
+                        affectedSOs.forEach(soId => {
+                            if(typeof recalculateSOStatus === 'function') recalculateSOStatus(soId);
+                        });
+
+                        if(typeof renderInvoiceList === 'function') renderInvoiceList();
+                        if(typeof renderSOList === 'function') renderSOList();
+
+                        if(typeof showToast === 'function') {
+                            showToast(`✅ Import Invoice Selesai! \n${countBaru} Baru, ${countUpdate} Diupdate.`, "success");
+                        } else {
+                            alert(`Import Sukses! Data aman.`);
+                        }
+                    }
+                };
+
+                // ---------- PREVIEW ----------
+                const invList = Object.values(invMap);
+                const qtyInv = (inv) => inv.items.reduce((a, it) => a + (it.total || 0), 0);
+                const nUpdate = invList.filter(inv => db_invoice.some(i => i.id === inv.id)).length;
+                const tokoList = [...new Set(invList.map(inv => inv.toko).filter(Boolean))];
+                const tokoTakDikenal = tokoList.filter(t => !(db_customer || []).some(c => c.nama === t));
+                const soTakAda = [...affectedSOs].filter(s => !(db_so || []).some(x => String(x.id).toUpperCase() === s));
+                const konsi = invList.filter(inv => (inv.type || '').includes('KONSI'));
+                const tanpaBarang = invList.filter(inv => !inv.items.length).length;
+                const minus = invList.filter(inv => (inv.totalAkhir || 0) < 0).map(inv => inv.id);
+                const dInfo = impDateInfo(invList.map(inv => inv.tanggal));
+                const warnings = [];
+                if (dInfo.invalid) warnings.push(`<b>${dInfo.invalid} invoice tanggalnya tidak terbaca</b> (contoh: ${impEsc(dInfo.invalidSample.join(', ') || 'kosong')}). Gunakan format YYYY-MM-DD.`);
+                if (tokoTakDikenal.length) warnings.push(`<b>${tokoTakDikenal.length} toko belum terdaftar di Data Customer:</b> ${impEsc(tokoTakDikenal.slice(0, 6).join(', '))}${tokoTakDikenal.length > 6 ? ', ...' : ''}`);
+                if (soTakAda.length) warnings.push(`<b>${soTakAda.length} No. SO referensi tidak ditemukan:</b> ${impEsc(soTakAda.slice(0, 6).join(', '))}`);
+                if (tanpaBarang) warnings.push(`<b>${tanpaBarang} invoice tanpa rincian barang</b> — total diambil langsung dari kolom Subtotal / Total Akhir di file.`);
+                if (minus.length) warnings.push(`<b>${minus.length} invoice totalnya minus:</b> ${impEsc(minus.slice(0, 6).join(', '))}`);
+                if (nUpdate) warnings.push(`<b>${nUpdate} invoice sudah ada</b> (No. Invoice sama) dan isinya akan <b>ditimpa</b>.`);
+
+                showImportPreview({
+                    title: 'Preview Import Invoice', icon: 'fa-file-invoice-dollar', fileName: file.name,
+                    cards: [
+                        { label: 'Jumlah Invoice', value: impNum(invList.length), sub: `${impNum(invList.length - nUpdate)} baru • ${impNum(nUpdate)} ditimpa`, color: 'blue' },
+                        { label: 'Total Qty', value: `${impNum(invList.reduce((a, inv) => a + qtyInv(inv), 0))} Psg`, sub: `${impNum(konsi.length)} konsinyasi • ${impNum(invList.length - konsi.length)} putus`, color: 'green' },
+                        { label: 'Total Tagihan', value: impRp(invList.reduce((a, inv) => a + (inv.totalAkhir || 0), 0)), sub: `Bruto ${impRp(invList.reduce((a, inv) => a + (inv.subtotal || 0), 0))}`, color: 'amber' },
+                        { label: 'Toko', value: impNum(tokoList.length), sub: dInfo.range, color: 'purple' }
+                    ],
+                    warnings,
+                    table: {
+                        headers: ['No. Invoice', 'Tanggal', 'Toko', 'Tipe', 'Ref SO', 'Qty (Psg)', 'Subtotal', 'Total Akhir', 'Status'],
+                        align: ['', '', '', '', '', 'r', 'r', 'r', 'c'],
+                        rows: invList.map(inv => [`<b>${impEsc(inv.id)}</b>`, impEsc(inv.tanggal), impEsc(inv.toko), impEsc(inv.type), impEsc(inv.soId), impNum(qtyInv(inv)), impNum(inv.subtotal), `<b>${impNum(inv.totalAkhir)}</b>`, impBadge(db_invoice.some(i => i.id === inv.id) ? 'UPDATE' : 'BARU')])
+                    },
+                    canSave: invList.length > 0,
+                    confirmText: `Simpan ${impNum(invList.length)} Invoice`,
+                    onConfirm: simpanInvoice
+                });
+                event.target.value = '';
             };
             reader.readAsText(file);
         }
@@ -14278,7 +14607,10 @@
                 if(iNoCP === -1) iNoCP = 17;
 
                 let countBaru = 0; let countUpdate = 0;
-                
+                // Kumpulkan dulu (belum disimpan) -> preview -> simpan setelah dikonfirmasi
+                const incoming = [];
+                let skipped = 0;
+
                 let dateObj = new Date();
                 let prefixId = `PAY${dateObj.getFullYear()}${String(dateObj.getMonth() + 1).padStart(2, '0')}${String(dateObj.getDate()).padStart(2, '0')}`;
                 let existingIds = db_payment.map(p => p.id).filter(id => id && id.startsWith(prefixId));
@@ -14307,7 +14639,7 @@
                     let ket = cols[iKet] ? cols[iKet].trim() : "";
                     let qtyKonsi = cols[iQty] ? parseInt(cols[iQty].trim()) || 0 : 0;
 
-                    if(tgl === "" || (nominal === 0 && retur === 0 && fee === 0)) continue;
+                    if(tgl === "" || (nominal === 0 && retur === 0 && fee === 0)) { skipped++; continue; }
 
                     let fixInvId = invId || "TITIPAN";
                     
@@ -14369,21 +14701,63 @@
                         statusCP: statusKomisi, noCP: nomorCair, ket: ket
                     };
 
-                    let existingIndex = db_payment.findIndex(p => p.id === finalId);
-                    if (existingIndex >= 0) { db_payment[existingIndex] = newPayment; countUpdate++; } 
-                    else { db_payment.push(newPayment); countBaru++; }
+                    incoming.push(newPayment);
                 }
 
-                if(countBaru > 0 || countUpdate > 0) {
-                    localStorage.setItem('davclar_payment', JSON.stringify(db_payment));
-            window.firebaseWrite('davclar_payment', db_payment);
-                    if(typeof renderPaymentList === 'function') renderPaymentList();
-                    if(typeof renderDashboard === 'function') renderDashboard(); 
-                    showToast(`✅ Import Berhasil! \n${countBaru} Baru, ${countUpdate} Update.`, "success");
-                }
+                // ---------- PREVIEW ----------
+                const statusOf = (p) => db_payment.some(x => x.id === p.id) ? 'UPDATE' : 'BARU';
+                const uniqIds = [...new Set(incoming.map(p => p.id))];
+                const nUpdate = uniqIds.filter(id => db_payment.some(x => x.id === id)).length;
+                const dupIds = uniqIds.filter(id => incoming.filter(p => p.id === id).length > 1);
+                const tokoList = [...new Set(incoming.map(p => p.toko).filter(Boolean))];
+                const tokoTakDikenal = tokoList.filter(t => !(db_customer || []).some(c => c.nama === t));
+                const invTakAda = [...new Set(incoming.filter(p => p.invId !== 'TITIPAN' && !(db_invoice || []).some(i => i.id === p.invId)).map(p => p.invId))];
+                const titipan = incoming.filter(p => p.invId === 'TITIPAN').length;
+                const sum = (f) => incoming.reduce((a, p) => a + (Number(p[f]) || 0), 0);
+                const dInfo = impDateInfo(incoming.map(p => p.tanggal));
+                const warnings = [];
+                if (skipped) warnings.push(`<b>${skipped} baris dilewati</b> karena tanggal kosong atau nominal, retur & fee semuanya 0.`);
+                if (dInfo.invalid) warnings.push(`<b>${dInfo.invalid} transaksi tanggalnya tidak terbaca</b> (contoh: ${impEsc(dInfo.invalidSample.join(', '))}). Gunakan format YYYY-MM-DD.`);
+                if (invTakAda.length) warnings.push(`<b>${invTakAda.length} No. Invoice tidak ditemukan</b> di Report Invoice: ${impEsc(invTakAda.slice(0, 6).join(', '))}${invTakAda.length > 6 ? ', ...' : ''}`);
+                if (tokoTakDikenal.length) warnings.push(`<b>${tokoTakDikenal.length} toko belum terdaftar di Data Customer</b> (sales & komisi jadi "-"): ${impEsc(tokoTakDikenal.slice(0, 6).join(', '))}`);
+                if (dupIds.length) warnings.push(`<b>${dupIds.length} No. Pay muncul lebih dari sekali</b> di file (yang terakhir dipakai): ${impEsc(dupIds.slice(0, 6).join(', '))}`);
+                if (nUpdate) warnings.push(`<b>${nUpdate} transaksi sudah ada</b> (No. Pay sama) dan akan <b>ditimpa</b>.`);
+
+                showImportPreview({
+                    title: 'Preview Import Buku Kas / Payment', icon: 'fa-money-bill-wave', fileName: file.name,
+                    cards: [
+                        { label: 'Transaksi', value: impNum(uniqIds.length), sub: `${impNum(uniqIds.length - nUpdate)} baru • ${impNum(nUpdate)} ditimpa${titipan ? ` • ${titipan} titipan` : ''}`, color: 'blue' },
+                        { label: 'Total Uang Masuk', value: impRp(sum('nominal')), sub: dInfo.range, color: 'green' },
+                        { label: 'Retur / Fee', value: `${impRp(sum('retur'))}`, sub: `Fee ${impRp(sum('fee'))}`, color: 'rose' },
+                        { label: 'Toko / Komisi', value: impNum(tokoList.length), sub: `Komisi ${impRp(sum('komisi'))}`, color: 'purple' }
+                    ],
+                    warnings,
+                    table: {
+                        headers: ['No. Pay', 'Tanggal', 'Toko', 'Invoice', 'Tipe', 'Nominal', 'Retur', 'Fee', 'Komisi', 'Status'],
+                        align: ['', '', '', '', '', 'r', 'r', 'r', 'r', 'c'],
+                        rows: incoming.map(p => [`<b>${impEsc(p.id)}</b>`, impEsc(p.tanggal), impEsc(p.toko), impEsc(p.invId), impEsc(p.type), impNum(p.nominal), impNum(p.retur), impNum(p.fee), impNum(p.komisi), impBadge(statusOf(p))])
+                    },
+                    canSave: incoming.length > 0,
+                    confirmText: `Simpan ${impNum(uniqIds.length)} Transaksi`,
+                    onConfirm: () => {
+                        incoming.forEach(newPayment => {
+                            let existingIndex = db_payment.findIndex(p => p.id === newPayment.id);
+                            if (existingIndex >= 0) { db_payment[existingIndex] = newPayment; countUpdate++; }
+                            else { db_payment.push(newPayment); countBaru++; }
+                        });
+
+                        if(countBaru > 0 || countUpdate > 0) {
+                            localStorage.setItem('davclar_payment', JSON.stringify(db_payment));
+                            window.firebaseWrite('davclar_payment', db_payment);
+                            if(typeof renderPaymentList === 'function') renderPaymentList();
+                            if(typeof renderDashboard === 'function') renderDashboard();
+                            showToast(`✅ Import Berhasil! \n${countBaru} Baru, ${countUpdate} Update.`, "success");
+                        }
+                    }
+                });
             };
             reader.readAsText(file);
-            event.target.value = ''; 
+            event.target.value = '';
         }
 
         // ==========================================
@@ -14425,13 +14799,17 @@
                     return result;
                 }
 
+                // Kumpulkan dulu (belum disimpan) -> preview -> simpan setelah dikonfirmasi
+                const incoming = [];
+                let skipped = 0;
+
                 // Mulai baca dari baris ke-2 (Baris 1 biasanya Header judul kolom)
                 for (let i = 1; i < lines.length; i++) {
                     const line = lines[i].trim();
                     if (!line) continue;
-                    
+
                     const cols = parseLine(line, separator);
-                    
+
                     // FORMAT EXCEL YANG DIBACA:
                     // Kolom A (0): ID Kasbon (Kosongkan jika data baru)
                     // Kolom B (1): Tanggal (Format: YYYY-MM-DD)
@@ -14446,7 +14824,7 @@
                     let tipe = cols[4] ? cols[4].trim() : "Cash";
 
                     // Tolak data jika tanggal, sales kosong, atau nominalnya 0
-                    if(!tgl || !sales || nominal === 0) continue;
+                    if(!tgl || !sales || nominal === 0) { skipped++; continue; }
 
                     // Buat ID baru jika di excel kosong
                     let finalId = idCsv !== "" ? idCsv : `KSB${Date.now()}${i}`;
@@ -14459,22 +14837,60 @@
                         tipe: tipe
                     };
 
-                    let existingIndex = db_kasbon.findIndex(k => k.id === finalId);
-                    if (existingIndex >= 0) { 
-                        db_kasbon[existingIndex] = newKasbon; 
-                        countUpdate++; 
-                    } else { 
-                        db_kasbon.push(newKasbon); 
-                        countBaru++; 
-                    }
+                    incoming.push(newKasbon);
                 }
 
-                // Simpan ke Brankas dan Render Ulang Layar
-                localStorage.setItem('davclar_kasbon', JSON.stringify(db_kasbon));
-            window.firebaseWrite('davclar_kasbon', db_kasbon);
-                if(typeof renderSalesLedger === 'function') renderSalesLedger(); // Refresh layar
-                
-                showToast(`✅ Import Kasbon Selesai!\n- ${countBaru} Kasbon Baru\n- ${countUpdate} Data Diperbarui`, 'success');
+                // ---------- PREVIEW ----------
+                const statusOf = (k) => db_kasbon.some(x => x.id === k.id) ? 'UPDATE' : 'BARU';
+                const nUpdate = incoming.filter(k => statusOf(k) === 'UPDATE').length;
+                const salesList = [...new Set(incoming.map(k => k.sales))];
+                const userNames = (db_users || []).map(u => String(u.username || '').toUpperCase());
+                const salesTakDikenal = salesList.filter(s => !userNames.includes(s));
+                const perSales = salesList.map(s => `${impEsc(s)}: <b>${impRp(incoming.filter(k => k.sales === s).reduce((a, k) => a + k.nominal, 0))}</b>`);
+                const dInfo = impDateInfo(incoming.map(k => k.tanggal));
+                const warnings = [];
+                if (skipped) warnings.push(`<b>${skipped} baris dilewati</b> karena tanggal / sales kosong atau nominal 0.`);
+                if (dInfo.invalid) warnings.push(`<b>${dInfo.invalid} kasbon tanggalnya tidak terbaca</b> (contoh: ${impEsc(dInfo.invalidSample.join(', '))}). Gunakan format YYYY-MM-DD.`);
+                if (salesTakDikenal.length) warnings.push(`<b>Sales tidak ditemukan di User Management:</b> ${impEsc(salesTakDikenal.join(', '))}`);
+                if (nUpdate) warnings.push(`<b>${nUpdate} kasbon sudah ada</b> (ID sama) dan akan <b>ditimpa</b>.`);
+
+                showImportPreview({
+                    title: 'Preview Import Kasbon Sales', icon: 'fa-hand-holding-dollar', fileName: file.name,
+                    cards: [
+                        { label: 'Jumlah Kasbon', value: impNum(incoming.length), sub: `${impNum(incoming.length - nUpdate)} baru • ${impNum(nUpdate)} ditimpa`, color: 'blue' },
+                        { label: 'Total Nominal', value: impRp(incoming.reduce((a, k) => a + k.nominal, 0)), color: 'rose' },
+                        { label: 'Sales', value: impNum(salesList.length), sub: salesList.slice(0, 3).map(impEsc).join(', '), color: 'purple' },
+                        { label: 'Periode', value: impNum(new Set(incoming.map(k => normalizeSODate(k.tanggal))).size) + ' hari', sub: dInfo.range, color: 'amber' }
+                    ],
+                    warnings,
+                    note: perSales.length ? 'Per sales: ' + perSales.join(' • ') : '',
+                    table: {
+                        headers: ['ID', 'Tanggal', 'Sales', 'Nominal', 'Tipe', 'Status'],
+                        align: ['', '', '', 'r', '', 'c'],
+                        rows: incoming.map(k => [impEsc(k.id), impEsc(k.tanggal), `<b>${impEsc(k.sales)}</b>`, impNum(k.nominal), impEsc(k.tipe), impBadge(statusOf(k))])
+                    },
+                    canSave: incoming.length > 0,
+                    confirmText: `Simpan ${impNum(incoming.length)} Kasbon`,
+                    onConfirm: () => {
+                        incoming.forEach(newKasbon => {
+                            let existingIndex = db_kasbon.findIndex(k => k.id === newKasbon.id);
+                            if (existingIndex >= 0) {
+                                db_kasbon[existingIndex] = newKasbon;
+                                countUpdate++;
+                            } else {
+                                db_kasbon.push(newKasbon);
+                                countBaru++;
+                            }
+                        });
+
+                        // Simpan ke Brankas dan Render Ulang Layar
+                        localStorage.setItem('davclar_kasbon', JSON.stringify(db_kasbon));
+                        window.firebaseWrite('davclar_kasbon', db_kasbon);
+                        if(typeof renderSalesLedger === 'function') renderSalesLedger(); // Refresh layar
+
+                        showToast(`✅ Import Kasbon Selesai!\n- ${countBaru} Kasbon Baru\n- ${countUpdate} Data Diperbarui`, 'success');
+                    }
+                });
             };
             reader.readAsText(file);
             event.target.value = ''; // Reset input agar bisa upload file yang sama lagi kalau diedit
